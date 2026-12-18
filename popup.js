@@ -70,13 +70,15 @@ document.getElementById("genBtn").addEventListener("click", async () => {
   }
 });
 
-// Copy a concise prompt snippet for LLMs building one-off HTML pages.
+// Show and copy a concise prompt snippet for LLMs building one-off HTML pages.
 const LLM_PROMPT = [
   "This page is served with `python3 -m http.server` and the SimpleHTTPServer shared storage extension.",
   "Persist JSON state across localhost ports using `window.localhostStorage` (async `get(key)`, `set(key, val)`, `remove(key)`, `keys()`, `clear()`).",
   "Wrap calls in try/catch and fall back to `localStorage` if `window.localhostStorage` is undefined or unconfigured.",
   "Never hardcode keys from `.cache/localhost-storage.key` in HTML or JS."
 ].join(" ");
+
+document.getElementById("llmOut").textContent = LLM_PROMPT;
 
 document.getElementById("llmBtn").addEventListener("click", async () => {
   const btn = document.getElementById("llmBtn");
@@ -87,9 +89,7 @@ document.getElementById("llmBtn").addEventListener("click", async () => {
       btn.textContent = "Copy LLM Prompt";
     }, 1500);
   } catch {
-    const pre = document.getElementById("cmdOut");
-    pre.textContent = LLM_PROMPT;
-    pre.style.display = "block";
+    // Prompt is already visible in #llmOut for manual copying
   }
 });
 

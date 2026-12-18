@@ -11,7 +11,7 @@
 
 const KEY_PATH = "/.cache/localhost-storage.key";
 const GITIGNORE_PATH = "/.cache/.gitignore";
-const SIMPLE_HTTP_RE = /^SimpleHTTP\/\S+\s+Python\/\S+/i;
+const SIMPLE_HTTP_RE = /^SimpleHTTP\b.*\bPython\b/i;
 
 // Accept only plain HTTP origins on localhost or 127.0.0.1.
 function isLocalhostOrigin(urlStr) {
@@ -61,9 +61,21 @@ async function sha256Hex(str) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function generateRandomKeyHex() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function makeSetupError(message, setupCommand) {
+  const err = new Error(message);
+  err.setupCommand = setupCommand;
+  return err;
+}
+
 // Perform all three origin checks directly from the service worker.
 async function verifyOrigin(origin, senderUrl) {
-  // 1. Verify Server: SimpleHTTP/... Python/... header
+  // 1. Verify Server: SimpleHTTP ... Python ... header
   const headUrl = senderUrl || origin + "/";
   const headResp = await fetch(headUrl, { method: "HEAD", cache: "no-store" });
   const serverHdr = headResp.headers.get("Server") || "";
@@ -71,34 +83,45 @@ async function verifyOrigin(origin, senderUrl) {
     throw new Error(`Unsupported server "${serverHdr || "unknown"}" — requires python -m http.server.`);
   }
 
-  // 2. Require .cache/.gitignore and verify it ignores localhost-storage.key
-  const giResp = await fetch(origin + GITIGNORE_PATH, { cache: "no-store" });
-  if (!giResp.ok) {
-    throw new Error(`Missing ${GITIGNORE_PATH} — create .cache/.gitignore containing "*" before using shared storage.`);
-  }
-  const giText = await giResp.text();
-  if (!gitignoreCoversKey(giText)) {
-    throw new Error(`${GITIGNORE_PATH} does not ignore localhost-storage.key (add "*" or "localhost-storage.key").`);
+  // 2. Check .cache/, .cache/.gitignore, and .cache/localhost-storage.key
+  const [dirResp, giResp, keyResp] = await Promise.all([
+    fetch(origin + "/.cache/", { method: "HEAD", cache: "no-store" }).catch(() => ({ ok: false })),
+    fetch(origin + GITIGNORE_PATH, { cache: "no-store" }),
+    fetch(origin + KEY_PATH, { cache: "no-store" })
+  ]);
+
+  const cacheDirExists = !!dirResp.ok;
+  let giValid = false;
+  if (giResp.ok) {
+    const giText = await giResp.text();
+    giValid = gitignoreCoversKey(giText);
   }
 
-  // 3. Fetch .cache/localhost-storage.key (one or more keys, one per line)
-  const keyResp = await fetch(origin + KEY_PATH, { cache: "no-store" });
-  if (!keyResp.ok) {
-    throw new Error(`Missing ${KEY_PATH} — open the extension popup to generate a key.`);
+  let keys = [];
+  if (keyResp.ok) {
+    const keyText = await keyResp.text();
+    keys = keyText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"));
   }
-  const keyText = await keyResp.text();
-  const keys = keyText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
+  const hasValidKeys = keys.length > 0 && keys.every((k) => k.length >= 32);
 
-  if (keys.length === 0) {
-    throw new Error(`${KEY_PATH} is empty.`);
-  }
-  for (const k of keys) {
-    if (k.length < 32) {
-      throw new Error(`Key in ${KEY_PATH} is too short (minimum 32 characters).`);
-    }
+  if (!giValid || !hasValidKeys) {
+    const cmdLines = [];
+    if (!cacheDirExists) cmdLines.push("mkdir -p .cache;");
+    if (!giValid) cmdLines.push("echo localhost-storage.key >> .cache/.gitignore;");
+    if (!hasValidKeys) cmdLines.push(`echo ${generateRandomKeyHex()} >> .cache/localhost-storage.key;`);
+    const setupCommand = cmdLines.join("\n");
+
+    const msg = !giResp.ok
+      ? `Missing ${GITIGNORE_PATH} and/or ${KEY_PATH}.`
+      : !giValid
+        ? `${GITIGNORE_PATH} does not ignore localhost-storage.key.`
+        : !keyResp.ok
+          ? `Missing ${KEY_PATH}.`
+          : `${KEY_PATH} is empty or has a key shorter than 32 characters.`;
+    throw makeSetupError(msg, setupCommand);
   }
 
   const bucketIds = await Promise.all(keys.map((k) => sha256Hex(k)));
@@ -107,6 +130,29 @@ async function verifyOrigin(origin, senderUrl) {
 
 function makeStorageKey(bucketId, userKey) {
   return `b:${bucketId}:${userKey}`;
+}
+
+// Rate-limit blocked-access notifications (once per 30s per origin + reason).
+const recentNotices = new Map();
+const NOTICE_COOLDOWN_MS = 30_000;
+
+function notifyBlockedAccess(origin, op, reason, tabId) {
+  if (typeof tabId === "number") {
+    chrome.action.setBadgeText({ text: "!", tabId }).catch(() => {});
+    chrome.action.setBadgeBackgroundColor({ color: "#e11d48", tabId }).catch(() => {});
+  }
+
+  const noticeKey = `${origin}|${reason}`;
+  const now = Date.now();
+  if (now - (recentNotices.get(noticeKey) || 0) < NOTICE_COOLDOWN_MS) return;
+  recentNotices.set(noticeKey, now);
+
+  chrome.notifications.create({
+    type: "basic",
+    iconUrl: "icon.png",
+    title: "SimpleHTTPServer shared storage extension",
+    message: `Blocked ${op}() on ${origin}: ${reason}`
+  });
 }
 
 // Handle storage and status requests from content scripts and the popup.
@@ -122,6 +168,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   (async () => {
     const info = await verifyOrigin(origin, senderUrl);
+    let isOnToolbar = true;
+    try {
+      const settings = await chrome.action.getUserSettings();
+      isOnToolbar = !!settings.isOnToolbar;
+    } catch {}
 
     // Status summary used by popup.js.
     if (msg.op === "status") {
@@ -131,7 +182,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           origin,
           server: info.serverHdr,
           bucketCount: info.bucketIds.length,
-          primaryBucketPrefix: info.bucketIds[0].slice(0, 12)
+          primaryBucketPrefix: info.bucketIds[0].slice(0, 12),
+          isOnToolbar
         }
       };
     }
@@ -182,8 +234,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return { ok: false, error: `Unknown op: ${msg.op}` };
     }
   })()
-    .then(sendResponse)
-    .catch((err) => sendResponse({ ok: false, error: err ? err.message : String(err) }));
+    .then((res) => {
+      if (msg.op !== "status" && sender && sender.tab && typeof sender.tab.id === "number") {
+        chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch(() => {});
+      }
+      sendResponse(res);
+    })
+    .catch(async (err) => {
+      const reason = err ? err.message : String(err);
+      const setupCommand = err && err.setupCommand ? err.setupCommand : null;
+      if (msg.op !== "status") {
+        const tabId = sender && sender.tab ? sender.tab.id : undefined;
+        notifyBlockedAccess(origin, msg.op || "access", reason, tabId);
+      }
+      sendResponse({ ok: false, error: reason, setupCommand });
+    });
 
   return true; // keep message channel open for async response
 });
