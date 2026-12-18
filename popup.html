@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SimpleHTTPServer shared storage extension</title>
+  <style>
+    body {
+      width: 360px;
+      margin: 0;
+      padding: 14px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      background: #0f172a;
+      color: #f1f5f9;
+      line-height: 1.45;
+    }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .box {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .ok { color: #34d399; font-weight: 600; }
+    .err { color: #fb7185; }
+    .muted { color: #94a3b8; font-size: 12px; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    pre {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 5px;
+      padding: 8px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 8px 0 0;
+    }
+    button {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 6px;
+      border: 1px solid #0ea5e9;
+      background: #0284c7;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    button:hover { background: #0369a1; }
+  </style>
+</head>
+<body>
+  <h1>SimpleHTTPServer shared storage extension</h1>
+  <div class="box" id="statusBox">Checking active tab…</div>
+
+  <div class="box">
+    <div class="muted">Generate a 256-bit key for <code>.cache/localhost-storage.key</code>:</div>
+    <button id="genBtn">Generate Setup Command</button>
+    <pre id="cmdOut" style="display:none;"></pre>
+  </div>
+
+  <div class="box">
+    <div class="muted">Building a one-off HTML page with an LLM?</div>
+    <button id="llmBtn">Copy LLM Prompt</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
