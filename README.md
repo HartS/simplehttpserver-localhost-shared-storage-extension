@@ -5,8 +5,14 @@ A tiny, dependency-free Manifest V3 extension that provides `window.localhostSto
 ## Why do we want to share content across ports on localhost?
 
 You've probably used `python -m http.server <PORT>` for small static pages in early development, solo development, or when just testing out a quick proof of concept:
-- 
-- 
+- A one-off HTML/JS tool generated with an LLM (e.g., an audio visualizer, WebGPU/ONNX demo, or JSON/CSV inspector) that needs `http://localhost` so `fetch()` or WebGPU works
+- A lightweight local UI for browsing or testing files in a folder without setting up a bundler, framework, or backend server
+- **file:// protocol doesn't always work**:
+  - **`fetch()` & ES Modules (`<script type="module">`):** Both require CORS and are blocked on `file://`'s opaque `null` origin.
+  - **Web Workers, Service Workers & `AudioWorklet`:** Worker threads are blocked on `file://`.
+  - **Secure-Context APIs:** `http://localhost` is a Secure Context (whereas `file://` is generally not in Chrome/Safari), which is required for **WebGPU**, **`crypto.subtle`**, **mic/camera (`getUserMedia`)**, **File System Access (`showOpenFilePicker`)**, **OPFS**, **WebCodecs**, and **Clipboard API**.
+  - **Root-relative paths (`/models/...`, `/assets/...`):** Resolve to your served folder on `http://localhost`, instead of your OS filesystem root (`/` or `C:\`) on `file://`.
+  - **Consistent browser storage:** Many browsers isolate or drop `localStorage` / `IndexedDB` on `file://`.
 
 You may have also tried to stick things in localStorage or other page-local storage (indexedDB, OPFS), to persist across refreshes and speed up development time, and one of the following happened:
 - You were bitten when the data wasn't there because you ran `python3 -m http.server <PORT>` with a different port than before
@@ -14,6 +20,7 @@ You may have also tried to stick things in localStorage or other page-local stor
 - You overwrote something set by another similar page you were working on, or had to think of a way to namespace what your settings to avoid conflicts
 
 Minor annoyances add up. This aims to be a dead-simple solution for the above pain points that has a precise purpose (storage for your localhost app run through SimpleHTTPServer / `python3 -m http.server`), and prevents *other*  localhost pages (say, untrusted code in a docker container) from conflicting with this data
+
 
 
 ## Security Model
